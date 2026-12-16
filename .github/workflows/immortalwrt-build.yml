@@ -258,9 +258,17 @@ jobs:
             rm -f "$VMDK"
             VMDK="${VMDK%.gz}"
           fi
+          # qemu-img records the output basename in the VMDK extent descriptor,
+          # so convert under the final basename in a scratch directory first to
+          # keep the descriptor's extent name consistent with the actual file.
+          VMDK_TMP="$(dirname "$VMDK")/.vmdk-convert"
+          rm -rf "$VMDK_TMP"
+          mkdir -p "$VMDK_TMP"
           qemu-img convert -f vmdk -O vmdk \
-            -o adapter_type=lsilogic,subformat=monolithicSparse "$VMDK" "$VMDK.new"
-          mv "$VMDK.new" "$VMDK"
+            -o adapter_type=lsilogic,subformat=monolithicSparse \
+            "$VMDK" "$VMDK_TMP/$(basename "$VMDK")"
+          mv -f "$VMDK_TMP/$(basename "$VMDK")" "$VMDK"
+          rmdir "$VMDK_TMP"
 
       - name: Verify image and manifest
         run: |
