@@ -41,7 +41,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 120
     steps:
       - name: Checkout builder repository
         uses: actions/checkout@v4
@@ -68,150 +68,68 @@ jobs:
           [[ "$ROOTFS_SIZE" =~ ^[0-9]+$ ]] && (( ROOTFS_SIZE >= 512 )) || {
             echo "::error::RootFS size must be at least 512 MiB"; exit 1;
           }
+          [[ "$DEFAULT_THEME" =~ ^(vantage|argon)$ ]] || {
+            echo "::error::Unsupported default theme: $DEFAULT_THEME"; exit 1;
+          }
 
-      - name: Install build dependencies
+      - name: Install ImageBuilder host dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
-            gettext git libncurses-dev libssl-dev python3-setuptools rsync unzip \
-            zlib1g-dev file wget curl time xsltproc libelf-dev qemu-utils \
-            device-tree-compiler python3-pyelftools python3-yaml ccache \
-            cmake ninja-build pkg-config
+            build-essential ca-certificates cpio curl file flex bison gawk gettext \
+            libncurses-dev libssl-dev patch perl python3 python3-setuptools \
+            rsync time unzip wget xz-utils zstd
           sudo timedatectl set-timezone UTC
 
-      - name: Clone ImmortalWrt stable source
+      - name: Download official ImageBuilder
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          TAG="${RELEASE_TAG#v}"
-          git clone --filter=blob:none https://github.com/immortalwrt/immortalwrt.git immortalwrt
-          cd immortalwrt
-          git fetch --depth=1 origin "refs/tags/${TAG}:refs/tags/${TAG}" ||
-            git fetch --depth=1 origin "refs/tags/v${TAG}:refs/tags/v${TAG}"
-          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-            git checkout --detach "${TAG}"
-          else
-            git checkout --detach "v${TAG}"
-          fi
-          echo "SOURCE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "SOURCE_TAG=$(git describe --tags --always)" >> "$GITHUB_ENV"
+          VERSION="${RELEASE_TAG#v}"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          ARCHIVE="immortalwrt-imagebuilder-${VERSION}-x86-64.Linux-x86_64.tar.zst"
+          echo "IMAGEBUILDER_URL=https://downloads.immortalwrt.org/releases/${VERSION}/targets/x86/64/${ARCHIVE}" >> "$GITHUB_ENV"
+          curl -fL --retry 3 -o "$ARCHIVE" "https://downloads.immortalwrt.org/releases/${VERSION}/targets/x86/64/${ARCHIVE}"
+          tar --zstd -xf "$ARCHIVE"
+          IB_DIR="$(find . -maxdepth 1 -type d -name 'immortalwrt-imagebuilder-*' | head -n1)"
+          test -n "$IB_DIR"
+          echo "IB_DIR=${IB_DIR}" >> "$GITHUB_ENV"
+          echo "ImageBuilder: ${IB_DIR}"
+          cat "${IB_DIR}/repositories"
 
-      - name: Configure and install feeds
+      - name: Download prebuilt third-party packages
         run: |
           set -euo pipefail
-          cd immortalwrt
-          cat >> feeds.conf.default <<'EOF'
-          src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main
-          src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git;main
-          src-git openclash https://github.com/vernesong/OpenClash.git;master
-          src-git argon https://github.com/jerrykuku/luci-theme-argon.git;master
-          src-git vantage https://github.com/anothaDev/luci-theme-vantage.git;main
-          EOF
-          ./scripts/feeds update -a 2>&1 | tee ../feeds-update.log
-          ./scripts/feeds install -a 2>&1 | tee ../feeds-install.log
-
-          # The pinned packages feed still asks rustc to download its CI LLVM
-          # artifact, which upstream has since removed (build fails with 404).
-          # Match the upstream fix: build/use LLVM from the source tree instead.
-          RUST_MAKEFILE=feeds/packages/lang/rust/Makefile
-          sed -i 's/--set=llvm.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$RUST_MAKEFILE"
-          grep -q 'llvm.download-ci-llvm=false' "$RUST_MAKEFILE" || {
-            echo "::error::Could not disable rust CI LLVM download in $RUST_MAKEFILE"; exit 1;
-          }
-
-      - name: Apply first-boot settings and build configuration
-        env:
-          HOSTNAME: ${{ inputs.hostname }}
-          ROOTFS_SIZE: ${{ inputs.rootfs_size }}
-          DEFAULT_THEME: ${{ inputs.default_theme }}
-        run: |
-          set -euo pipefail
-          cd immortalwrt
-          mkdir -p files/etc/uci-defaults
-          install -m 0755 ../files/etc/uci-defaults/99-builder-settings files/etc/uci-defaults/99-builder-settings
-          sed -i "s/__HOSTNAME__/${HOSTNAME}/g; s/__DEFAULT_THEME__/${DEFAULT_THEME}/g" \
-            files/etc/uci-defaults/99-builder-settings
-
-          cp ../config/base.config .config
-          cat >> .config <<EOF
-          CONFIG_TARGET_x86=y
-          CONFIG_TARGET_x86_64=y
-          CONFIG_TARGET_x86_64_DEVICE_generic=y
-          CONFIG_TARGET_ROOTFS_EXT4FS=y
-          CONFIG_TARGET_ROOTFS_PARTSIZE=${ROOTFS_SIZE}
-          CONFIG_TARGET_IMAGES_GZIP=y
-          CONFIG_IPV6=y
-          CONFIG_KERNEL_IPV6=y
-          CONFIG_CCACHE=y
-
-          CONFIG_PACKAGE_luci=y
-          CONFIG_PACKAGE_luci-base=y
-          CONFIG_PACKAGE_luci-compat=y
-          CONFIG_PACKAGE_luci-nginx=y
-          CONFIG_PACKAGE_nginx-ssl=y
-          # Modern LuCI uses luci-proto-wireguard for WireGuard protocol configuration.
-          CONFIG_PACKAGE_luci-proto-wireguard=y
-          CONFIG_PACKAGE_wireguard-tools=y
-          CONFIG_PACKAGE_kmod-wireguard=y
-          CONFIG_PACKAGE_luci-app-ddns-go=y
-          CONFIG_PACKAGE_luci-app-vlmcsd=y
-          CONFIG_PACKAGE_luci-app-passwall=y
-          CONFIG_PACKAGE_luci-app-openclash=y
-          CONFIG_PACKAGE_luci-theme-argon=y
-          CONFIG_PACKAGE_luci-theme-vantage=y
-
-          CONFIG_PACKAGE_dnsmasq-full=y
-          CONFIG_PACKAGE_bash=y
-          CONFIG_PACKAGE_curl=y
-          CONFIG_PACKAGE_ca-bundle=y
-          CONFIG_PACKAGE_ip-full=y
-          CONFIG_PACKAGE_unzip=y
-          CONFIG_PACKAGE_ruby=y
-          CONFIG_PACKAGE_ruby-yaml=y
-          CONFIG_PACKAGE_kmod-tun=y
-          CONFIG_PACKAGE_kmod-nft-tproxy=y
-          CONFIG_PACKAGE_odhcp6c=y
-          CONFIG_PACKAGE_odhcpd-ipv6only=y
-
-          # Avoid pulling rust/host (builds rustc + LLVM from source, ~1-2h):
-          # Ruby YJIT is optional and defaults to y on x86_64; Passwall's
-          # shadowsocks-rust client is optional and defaults to y on x86_64.
-          # CONFIG_RUBY_ENABLE_YJIT is not set
-          # CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client is not set
-          EOF
-
-          # Nginx is the LuCI web server; do not install uHTTPd.
-          echo '# CONFIG_PACKAGE_uhttpd is not set' >> .config
-          make defconfig 2>&1 | tee ../defconfig.log
-
-          # The two opt-outs above must survive defconfig, otherwise rust/host
-          # gets dragged in and the build time balloons by ~1.5-2 hours.
-          if grep -Eq '^CONFIG_RUBY_ENABLE_YJIT=y$' .config || \
-             grep -Eq '^CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client=y$' .config; then
-            echo "::error::Rust host dependency is still enabled (YJIT or Passwall shadowsocks-rust client)."
-            exit 1
-          fi
-          if grep -Eq '^CONFIG_PACKAGE_shadowsocks-rust-sslocal=y$' .config; then
-            echo "::error::shadowsocks-rust-sslocal is still selected; rust/host would be built."
-            exit 1
-          fi
-
-          # Fail early if requested packages did not resolve from the selected feeds.
-          for pkg in luci-proto-wireguard luci-app-ddns-go luci-app-vlmcsd \
-                     luci-app-passwall luci-app-openclash luci-theme-argon \
-                     luci-theme-vantage luci-nginx nginx-ssl; do
-            if ! grep -Eq "^CONFIG_PACKAGE_${pkg}=y$" .config; then
-              echo "::error::Package ${pkg} is unavailable or incompatible with ${SOURCE_TAG}."
-              exit 1
-            fi
+          mkdir -p "${IB_DIR}/packages"
+          # Vantage is not in the official package repositories; use the
+          # upstream release APKs built with the OpenWrt 25.12 SDK.
+          VANTAGE_TAG="v1.3.8"
+          BASE="https://github.com/anothaDev/luci-theme-vantage/releases/download/${VANTAGE_TAG}"
+          for apk in \
+            luci-theme-vantage-1.3.8-r1.apk \
+            luci-i18n-vantage-theme-zh-cn-1.3.8-r1.apk; do
+            curl -fL --retry 3 -o "${IB_DIR}/packages/${apk}" "${BASE}/${apk}"
           done
+          (cd "${IB_DIR}/packages" && sha256sum -c - <<'EOF'
+          78218f6ec7c38059e57038bdc8f60ce2e2cf9e176a85b63b7bd04ded7a1e2e9d  luci-theme-vantage-1.3.8-r1.apk
+          c5eeee241776f135e461e321e7467f57f9a6d28acd852c56d7584a65dffd9d30  luci-i18n-vantage-theme-zh-cn-1.3.8-r1.apk
+          EOF
+          )
+          # Upstream release packages are signed by Vantage's own key; add it
+          # to the ImageBuilder key directory and verify its fingerprint.
+          curl -fL --retry 3 -o "${IB_DIR}/keys/vantage-signing.pem" \
+            "https://anothadev.github.io/luci-theme-vantage/vantage-signing.pem"
+          echo "c8a6c83eeb49ca2407932fb5e95785776128cef87db75ebaea0fe4171eee2157  ${IB_DIR}/keys/vantage-signing.pem" \
+            | sha256sum -c -
+          ls -l "${IB_DIR}/packages"
 
-      - name: Apply network configuration
+      - name: Prepare image files
         shell: bash
         env:
+          HOSTNAME: ${{ inputs.hostname }}
           LAN_IP: ${{ inputs.lan_ip }}
+          DEFAULT_THEME: ${{ inputs.default_theme }}
           PPPOE_USERNAME: ${{ secrets.PPPOE_USERNAME }}
           PPPOE_PASSWORD: ${{ secrets.PPPOE_PASSWORD }}
           WG_PRIVATE_KEY: ${{ secrets.WG_PRIVATE_KEY }}
@@ -222,18 +140,16 @@ jobs:
           WG_ENDPOINT_WANASON_HOST: ${{ secrets.WG_ENDPOINT_WANASON_HOST }}
         run: |
           set -euo pipefail
-          mkdir -p immortalwrt/files/etc/config
-          cp files/etc/config/network immortalwrt/files/etc/config/network
-          cp files/etc/config/dhcp immortalwrt/files/etc/config/dhcp
-          cp files/etc/config/firewall immortalwrt/files/etc/config/firewall
-          sed -i 's/\r$//' immortalwrt/files/etc/config/network \
-            immortalwrt/files/etc/config/dhcp immortalwrt/files/etc/config/firewall
+          rm -rf ib-files
+          cp -R files ib-files
+          sed -i 's/\r$//' ib-files/etc/config/network \
+            ib-files/etc/config/dhcp ib-files/etc/config/firewall
 
           python3 - <<'PY'
           import os
           from pathlib import Path
 
-          p = Path("immortalwrt/files/etc/config/network")
+          p = Path("ib-files/etc/config/network")
           s = p.read_text()
 
           replacements = {
@@ -255,41 +171,83 @@ jobs:
                   raise SystemExit("Invalid multiline configuration value")
               s = s.replace(old, new)
 
-          if "__" in s:
+          # The uploaded network file carries the default LAN address directly;
+          # apply the workflow input when it differs.
+          if "option ipaddr '192.168.0.1'" in s:
+              s = s.replace(
+                  "option ipaddr '192.168.0.1'",
+                  "option ipaddr '%s'" % os.environ["LAN_IP"],
+              )
+
+          if "__LAN_IP__" in s:
               raise SystemExit("Unresolved network configuration placeholder")
 
           p.write_text(s)
           PY
 
-      - name: Cache downloaded source archives
-        uses: actions/cache@v4
-        with:
-          path: immortalwrt/dl
-          key: dl-${{ runner.os }}-${{ inputs.release_tag }}-${{ hashFiles('config/**') }}
-          restore-keys: |
-            dl-${{ runner.os }}-${{ inputs.release_tag }}-
+          sed -i "s/__HOSTNAME__/${HOSTNAME}/g; s/__DEFAULT_THEME__/${DEFAULT_THEME}/g" \
+            ib-files/etc/uci-defaults/99-builder-settings
+          if grep -Eq '__[A-Z_]+__' ib-files/etc/uci-defaults/99-builder-settings; then
+            echo "::error::Unresolved first-boot placeholder"; exit 1;
+          fi
+          chmod 0755 ib-files/etc/uci-defaults/99-builder-settings
 
-      - name: Download package sources
+      - name: Build firmware with ImageBuilder
+        env:
+          ROOTFS_SIZE: ${{ inputs.rootfs_size }}
         run: |
-          set -o pipefail
-          cd immortalwrt
-          make download -j8 2>&1 | tee ../download.log
+          set -euo pipefail
+          cd "$IB_DIR"
+          # Packages are prebuilt APKs from the official ImmortalWrt package
+          # feed; only Vantage is supplied from an upstream release APK.
+          # -luci removes the default metapackage because it pulls luci-light
+          # and uhttpd; luci-nginx provides the LuCI core with nginx only.
+          PACKAGES="-luci -uhttpd luci-nginx \
+            luci-base luci-compat \
+            luci-mod-admin-full luci-mod-network luci-mod-status luci-mod-system \
+            luci-app-firewall luci-app-package-manager \
+            luci-proto-ipv6 luci-proto-ppp luci-proto-wireguard wireguard-tools \
+            luci-theme-argon luci-theme-vantage luci-theme-bootstrap \
+            luci-i18n-base-zh-cn luci-i18n-vantage-theme-zh-cn \
+            luci-app-ddns-go luci-i18n-ddns-go-zh-cn \
+            luci-app-vlmcsd luci-i18n-vlmcsd-zh-cn \
+            luci-app-passwall luci-i18n-passwall-zh-cn \
+            luci-app-openclash \
+            nginx-ssl nginx-mod-luci nginx-mod-ubus nginx-ssl-util \
+            kmod-wireguard kmod-tun kmod-nft-tproxy kmod-nft-socket \
+            kmod-nft-nat kmod-nft-core kmod-inet-diag \
+            dnsmasq-full bash curl ca-certificates ca-bundle ip-full unzip \
+            ruby ruby-yaml odhcp6c odhcpd-ipv6only wget-ssl htop nano usbutils \
+            xray-core sing-box geoview v2ray-plugin \
+            shadowsocks-rust-sslocal shadowsocks-rust-ssserver \
+            simple-obfs-client haproxy chinadns-ng dns2socks microsocks \
+            ipt2socks tcping lyaml"
+          make image -j"$(nproc)" PROFILE="generic" PACKAGES="${PACKAGES}" \
+            FILES="${GITHUB_WORKSPACE}/ib-files" ROOTFS_PARTSIZE="${ROOTFS_SIZE}" \
+            2>&1 | tee "${GITHUB_WORKSPACE}/imagebuilder.log"
 
-      - name: Cache ccache
-        uses: actions/cache@v4
-        with:
-          path: immortalwrt/.ccache
-          key: ccache-${{ runner.os }}-${{ inputs.release_tag }}-${{ hashFiles('config/**', '.github/workflows/immortalwrt-build.yml') }}
-          restore-keys: |
-            ccache-${{ runner.os }}-${{ inputs.release_tag }}-
-
-      - name: Compile firmware
+      - name: Verify image and manifest
         run: |
-          set -o pipefail
-          cd immortalwrt
-          mkdir -p .ccache
-          CCACHE_DIR="$PWD/.ccache" ccache --max-size=2G
-          make -j"$(nproc)" 2>&1 | tee ../build.log
+          set -euo pipefail
+          OUT="${IB_DIR}/bin/targets/x86/64"
+          test -d "$OUT"
+          MANIFEST="$(find "$OUT" -maxdepth 1 -type f -name '*.manifest' | head -n1)"
+          test -n "$MANIFEST"
+          for pkg in luci-nginx luci-base luci-compat nginx-ssl \
+                     luci-theme-vantage luci-theme-argon luci-theme-bootstrap \
+                     luci-app-passwall luci-app-openclash luci-app-ddns-go \
+                     luci-app-vlmcsd luci-proto-wireguard dnsmasq-full \
+                     kmod-tun kmod-nft-tproxy kmod-wireguard \
+                     xray-core sing-box shadowsocks-rust-sslocal; do
+            if ! grep -Eq "^${pkg//./\\.} - " "$MANIFEST"; then
+              echo "::error::Package ${pkg} missing from image manifest"
+              exit 1
+            fi
+          done
+          if grep -Eq '^(uhttpd|luci-light) - ' "$MANIFEST"; then
+            echo "::error::uhttpd/luci-light unexpectedly present in image manifest"
+            exit 1
+          fi
 
       - name: Collect firmware, manifest, config and logs
         env:
@@ -300,30 +258,31 @@ jobs:
           DEFAULT_THEME: ${{ inputs.default_theme }}
         run: |
           set -euo pipefail
-          OUT="immortalwrt/bin/targets/x86/64"
+          OUT="${IB_DIR}/bin/targets/x86/64"
           test -d "$OUT"
           mkdir -p release/firmware release/metadata release/logs
 
           # The requested output is EFI. Include only the combined EXT4 EFI disk image.
           find "$OUT" -maxdepth 1 -type f \
-            \( -name '*ext4-combined-efi.img.gz' -o -name '*ext4-combined-efi.qcow2.gz' \
-               -o -name '*ext4-combined-efi.vdi.gz' -o -name '*ext4-combined-efi.vhdx.gz' \
-               -o -name '*ext4-combined-efi.vmdk.gz' \) \
+            \( -name '*ext4-combined-efi.img.gz' \
+               -o -name '*ext4-combined-efi.qcow2' -o -name '*ext4-combined-efi.qcow2.gz' \
+               -o -name '*ext4-combined-efi.vdi' -o -name '*ext4-combined-efi.vdi.gz' \
+               -o -name '*ext4-combined-efi.vhdx' -o -name '*ext4-combined-efi.vhdx.gz' \
+               -o -name '*ext4-combined-efi.vmdk' -o -name '*ext4-combined-efi.vmdk.gz' \) \
             -exec cp -v {} release/firmware/ \;
           test -n "$(find release/firmware -type f -print -quit)" || {
             echo "::error::No EXT4 EFI combined image found"; exit 1;
           }
 
-          cp immortalwrt/.config release/metadata/immortalwrt.config
-          cp immortalwrt/feeds.conf.default release/metadata/feeds.conf.default
+          cp "${IB_DIR}/.config" release/metadata/immortalwrt.config
+          cp "${IB_DIR}/repositories" release/metadata/repositories
           find "$OUT" -maxdepth 1 -type f -name '*.manifest' -exec cp -v {} release/metadata/ \;
           find "$OUT" -maxdepth 1 -type f -name 'profiles.json' -exec cp -v {} release/metadata/ \;
-          cp feeds-update.log feeds-install.log defconfig.log download.log build.log release/logs/
+          cp imagebuilder.log release/logs/
 
           cat > release/metadata/BUILD-INFO.txt <<EOF
           ImmortalWrt release: ${RELEASE_TAG}
-          Source tag: ${SOURCE_TAG}
-          Source commit: ${SOURCE_COMMIT}
+          Build method: official ImageBuilder (${IMAGEBUILDER_URL})
           Target: x86 / x86_64 / Generic
           Filesystem: EXT4
           Boot: EFI
@@ -332,6 +291,7 @@ jobs:
           LAN: ${LAN_IP}/24
           WAN: eth0
           Default theme: ${DEFAULT_THEME}
+          Third-party packages: luci-theme-vantage 1.3.8-r1, luci-i18n-vantage-theme-zh-cn 1.3.8-r1
           EOF
 
           (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
@@ -345,5 +305,5 @@ jobs:
           TAG="firmware-${RELEASE_TAG}-x86_64-efi-${GITHUB_RUN_NUMBER}"
           gh release create "$TAG" release/firmware/* release/metadata/* release/logs/* release/SHA256SUMS \
             --title "ImmortalWrt ${RELEASE_TAG} x86-64 EXT4 EFI" \
-            --notes "Automated custom build. See BUILD-INFO.txt, manifest, config and SHA256SUMS in assets." \
+            --notes "Automated custom build using the official ImageBuilder and prebuilt packages. See BUILD-INFO.txt, manifest, config and SHA256SUMS in assets." \
             --draft
