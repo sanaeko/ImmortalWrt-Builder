@@ -243,8 +243,21 @@ jobs:
             2>&1 | tee "${GITHUB_WORKSPACE}/imagebuilder.log"
           # Normalize the VMDK for ESXi: LSI Logic adapter type, monolithic
           # sparse extent (single file, directly attachable to an ESXi VM).
-          VMDK="$(find bin/targets/x86/64 -maxdepth 1 -type f -name '*ext4-combined-efi.vmdk' | head -n1)"
-          test -n "$VMDK"
+          # CONFIG_TARGET_IMAGES_GZIP also gzips the ext4 VMDK, so select the
+          # compressed or plain file and decompress it before converting.
+          VMDK="$(find bin/targets/x86/64 -maxdepth 1 -type f \
+            \( -name '*ext4-combined-efi.vmdk' -o -name '*ext4-combined-efi.vmdk.gz' \) \
+            | head -n1)"
+          if [ -z "$VMDK" ]; then
+            echo "::error::No VMDK image found in bin/targets/x86/64"
+            ls -l bin/targets/x86/64 || true
+            exit 1
+          fi
+          if [ "${VMDK%.gz}" != "$VMDK" ]; then
+            gzip -dc "$VMDK" > "${VMDK%.gz}"
+            rm -f "$VMDK"
+            VMDK="${VMDK%.gz}"
+          fi
           qemu-img convert -f vmdk -O vmdk \
             -o adapter_type=lsilogic,subformat=monolithicSparse "$VMDK" "$VMDK.new"
           mv "$VMDK.new" "$VMDK"
