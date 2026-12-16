@@ -7,7 +7,7 @@ Defaults are tailored to the requested configuration:
 - Source: ImmortalWrt `v25.12.2` (input can be changed to another stable version tag)
 - Target: `x86 / x86_64 / Generic`
 - Filesystem: EXT4
-- Boot image: combined EFI; outputs both `.img.gz` (raw) and `.vmdk` (LSI Logic, monolithic sparse, ESXi-ready)
+- Boot image: combined EFI; outputs only a zip containing the two-file VMDK pair (`.vmdk` descriptor + `-flat.vmdk` extent, LSI Logic, ESXi-ready)
 - RootFS partition: 4096 MiB
 - Hostname: `SANAEKO-RT`
 - LAN: `192.168.0.1/24`
@@ -71,7 +71,7 @@ The build selects `luci-nginx` and `nginx-ssl` (the latter provides the `nginx` 
 ## Output
 
 The workflow attaches to a draft GitHub Release tagged `firmware-<release>-x86_64-efi-<run-number>`:
-- EFI combined EXT4 image (`.img.gz` and `.vmdk` for ESXi)
+- EFI combined EXT4 VMDK in a single zip: `.vmdk` descriptor plus `-flat.vmdk` extent (ESXi-ready; no `.img.gz` is published)
 - ImageBuilder `.config`
 - Repository feed list (`repositories`)
 - Firmware manifest and `profiles.json`

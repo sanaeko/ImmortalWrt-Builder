@@ -78,7 +78,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential ca-certificates cpio curl file flex bison gawk gettext \
             libncurses-dev libssl-dev patch perl python3 python3-setuptools \
-            rsync time unzip wget xz-utils zstd qemu-utils
+            rsync time unzip zip wget xz-utils zstd qemu-utils
           sudo timedatectl set-timezone UTC
 
       - name: Download official ImageBuilder
@@ -95,9 +95,9 @@ jobs:
           IB_DIR="$(find . -maxdepth 1 -type d -name 'immortalwrt-imagebuilder-*' | head -n1)"
           test -n "$IB_DIR"
           echo "IB_DIR=${IB_DIR}" >> "$GITHUB_ENV"
-          # Only the EXT4 combined EFI image (raw gz + VMDK) is needed. Disable
-          # the other image formats so the build does not copy several 4 GiB
-          # images. qemu-img (from qemu-utils) creates the VMDK directly.
+          # Only the EXT4 combined EFI image is needed (rasterized into a
+          # two-file VMDK pair later). Disable the other image formats so the
+          # build does not copy several 4 GiB images.
           sed -i \
             -e 's/^CONFIG_TARGET_ROOTFS_SQUASHFS=y/# CONFIG_TARGET_ROOTFS_SQUASHFS is not set/' \
             -e 's/^CONFIG_TARGET_ROOTFS_TARGZ=y/# CONFIG_TARGET_ROOTFS_TARGZ is not set/' \
@@ -241,8 +241,8 @@ jobs:
           make image -j"$(nproc)" PROFILE="generic" PACKAGES="${PACKAGES}" \
             FILES="${GITHUB_WORKSPACE}/ib-files" ROOTFS_PARTSIZE="${ROOTFS_SIZE}" \
             2>&1 | tee "${GITHUB_WORKSPACE}/imagebuilder.log"
-          # Normalize the VMDK for ESXi: LSI Logic adapter type, monolithic
-          # sparse extent (single file, directly attachable to an ESXi VM).
+          # Produce the two-file VMDK layout expected by ESXi / VMware: a small
+          # text descriptor (`*.vmdk`) plus the flat extent (`*-flat.vmdk`).
           # CONFIG_TARGET_IMAGES_GZIP also gzips the ext4 VMDK, so select the
           # compressed or plain file and decompress it before converting.
           VMDK="$(find bin/targets/x86/64 -maxdepth 1 -type f \
@@ -258,16 +258,19 @@ jobs:
             rm -f "$VMDK"
             VMDK="${VMDK%.gz}"
           fi
-          # qemu-img records the output basename in the VMDK extent descriptor,
-          # so convert under the final basename in a scratch directory first to
-          # keep the descriptor's extent name consistent with the actual file.
+          # qemu-img writes the output basename into the descriptor, so convert
+          # under the final basename in a scratch directory, then swap in both
+          # files of the flat pair.
+          VMDK_BASE="$(basename "$VMDK")"
           VMDK_TMP="$(dirname "$VMDK")/.vmdk-convert"
           rm -rf "$VMDK_TMP"
           mkdir -p "$VMDK_TMP"
           qemu-img convert -f vmdk -O vmdk \
-            -o adapter_type=lsilogic,subformat=monolithicSparse \
-            "$VMDK" "$VMDK_TMP/$(basename "$VMDK")"
-          mv -f "$VMDK_TMP/$(basename "$VMDK")" "$VMDK"
+            -o adapter_type=lsilogic,subformat=monolithicFlat \
+            "$VMDK" "$VMDK_TMP/$VMDK_BASE"
+          rm -f "$VMDK"
+          mv -f "$VMDK_TMP/$VMDK_BASE" "$(dirname "$VMDK")/"
+          mv -f "$VMDK_TMP/${VMDK_BASE%.vmdk}-flat.vmdk" "$(dirname "$VMDK")/"
           rmdir "$VMDK_TMP"
 
       - name: Verify image and manifest
@@ -293,7 +296,9 @@ jobs:
             exit 1
           fi
           VMDK="$(find "$OUT" -maxdepth 1 -type f -name '*ext4-combined-efi.vmdk' | head -n1)"
+          VMDK_FLAT="$(find "$OUT" -maxdepth 1 -type f -name '*ext4-combined-efi-flat.vmdk' | head -n1)"
           test -n "$VMDK"
+          test -n "$VMDK_FLAT"
           qemu-img info "$VMDK"
           qemu-img check "$VMDK"
 
@@ -310,16 +315,17 @@ jobs:
           test -d "$OUT"
           mkdir -p release/firmware release/metadata release/logs
 
-          # The requested output is EFI. Include only the combined EXT4 EFI disk image.
-          find "$OUT" -maxdepth 1 -type f \
-            \( -name '*ext4-combined-efi.img.gz' \
-               -o -name '*ext4-combined-efi.qcow2' -o -name '*ext4-combined-efi.qcow2.gz' \
-               -o -name '*ext4-combined-efi.vdi' -o -name '*ext4-combined-efi.vdi.gz' \
-               -o -name '*ext4-combined-efi.vhdx' -o -name '*ext4-combined-efi.vhdx.gz' \
-               -o -name '*ext4-combined-efi.vmdk' -o -name '*ext4-combined-efi.vmdk.gz' \) \
-            -exec cp -v {} release/firmware/ \;
-          test -n "$(find release/firmware -type f -print -quit)" || {
-            echo "::error::No EXT4 EFI combined image found"; exit 1;
+          # The requested output is the two-file VMDK pair, packaged together in
+          # a single zip (the descriptor references the flat extent by relative
+          # name, so both files must sit side by side when extracted).
+          VMDK="$(find "$OUT" -maxdepth 1 -type f -name '*ext4-combined-efi.vmdk' | head -n1)"
+          VMDK_FLAT="$(find "$OUT" -maxdepth 1 -type f -name '*ext4-combined-efi-flat.vmdk' | head -n1)"
+          test -n "$VMDK"
+          test -n "$VMDK_FLAT"
+          ZIP_NAME="$(basename "${VMDK%.vmdk}")-vmdk.zip"
+          zip -j -6 "release/firmware/${ZIP_NAME}" "$VMDK" "$VMDK_FLAT"
+          test -s "release/firmware/${ZIP_NAME}" || {
+            echo "::error::VMDK zip was not created"; exit 1;
           }
 
           cp "${IB_DIR}/.config" release/metadata/immortalwrt.config
