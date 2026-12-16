@@ -95,9 +95,9 @@ jobs:
           IB_DIR="$(find . -maxdepth 1 -type d -name 'immortalwrt-imagebuilder-*' | head -n1)"
           test -n "$IB_DIR"
           echo "IB_DIR=${IB_DIR}" >> "$GITHUB_ENV"
-          # Only the EXT4 combined EFI image is needed. Disable the other
-          # image formats so the build does not copy several 4 GiB images and
-          # does not require qemu-img for VDI/VMDK/VHDX.
+          # Only the EXT4 combined EFI image (raw gz + VMDK) is needed. Disable
+          # the other image formats so the build does not copy several 4 GiB
+          # images. qemu-img (from qemu-utils) creates the VMDK directly.
           sed -i \
             -e 's/^CONFIG_TARGET_ROOTFS_SQUASHFS=y/# CONFIG_TARGET_ROOTFS_SQUASHFS is not set/' \
             -e 's/^CONFIG_TARGET_ROOTFS_TARGZ=y/# CONFIG_TARGET_ROOTFS_TARGZ is not set/' \
@@ -105,10 +105,9 @@ jobs:
             -e 's/^CONFIG_ISO_IMAGES=y/# CONFIG_ISO_IMAGES is not set/' \
             -e 's/^CONFIG_QCOW2_IMAGES=y/# CONFIG_QCOW2_IMAGES is not set/' \
             -e 's/^CONFIG_VDI_IMAGES=y/# CONFIG_VDI_IMAGES is not set/' \
-            -e 's/^CONFIG_VMDK_IMAGES=y/# CONFIG_VMDK_IMAGES is not set/' \
             -e 's/^CONFIG_VHDX_IMAGES=y/# CONFIG_VHDX_IMAGES is not set/' \
             "${IB_DIR}/.config"
-          grep -E '^CONFIG_(GRUB_EFI_IMAGES|TARGET_ROOTFS_EXT4FS|TARGET_IMAGES_GZIP)=y' "${IB_DIR}/.config"
+          grep -E '^CONFIG_(GRUB_EFI_IMAGES|TARGET_ROOTFS_EXT4FS|TARGET_IMAGES_GZIP|VMDK_IMAGES)=y' "${IB_DIR}/.config"
           echo "ImageBuilder: ${IB_DIR}"
           cat "${IB_DIR}/repositories"
 
@@ -242,6 +241,13 @@ jobs:
           make image -j"$(nproc)" PROFILE="generic" PACKAGES="${PACKAGES}" \
             FILES="${GITHUB_WORKSPACE}/ib-files" ROOTFS_PARTSIZE="${ROOTFS_SIZE}" \
             2>&1 | tee "${GITHUB_WORKSPACE}/imagebuilder.log"
+          # Normalize the VMDK for ESXi: LSI Logic adapter type, monolithic
+          # sparse extent (single file, directly attachable to an ESXi VM).
+          VMDK="$(find bin/targets/x86/64 -maxdepth 1 -type f -name '*ext4-combined-efi.vmdk' | head -n1)"
+          test -n "$VMDK"
+          qemu-img convert -f vmdk -O vmdk \
+            -o adapter_type=lsilogic,subformat=monolithicSparse "$VMDK" "$VMDK.new"
+          mv "$VMDK.new" "$VMDK"
 
       - name: Verify image and manifest
         run: |
@@ -265,6 +271,10 @@ jobs:
             echo "::error::uhttpd/luci-light unexpectedly present in image manifest"
             exit 1
           fi
+          VMDK="$(find "$OUT" -maxdepth 1 -type f -name '*ext4-combined-efi.vmdk' | head -n1)"
+          test -n "$VMDK"
+          qemu-img info "$VMDK"
+          qemu-img check "$VMDK"
 
       - name: Collect firmware, manifest, config and logs
         env:
