@@ -78,7 +78,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential ca-certificates cpio curl file flex bison gawk gettext \
             libncurses-dev libssl-dev patch perl python3 python3-setuptools \
-            rsync time unzip wget xz-utils zstd
+            rsync time unzip wget xz-utils zstd qemu-utils
           sudo timedatectl set-timezone UTC
 
       - name: Download official ImageBuilder
@@ -95,6 +95,20 @@ jobs:
           IB_DIR="$(find . -maxdepth 1 -type d -name 'immortalwrt-imagebuilder-*' | head -n1)"
           test -n "$IB_DIR"
           echo "IB_DIR=${IB_DIR}" >> "$GITHUB_ENV"
+          # Only the EXT4 combined EFI image is needed. Disable the other
+          # image formats so the build does not copy several 4 GiB images and
+          # does not require qemu-img for VDI/VMDK/VHDX.
+          sed -i \
+            -e 's/^CONFIG_TARGET_ROOTFS_SQUASHFS=y/# CONFIG_TARGET_ROOTFS_SQUASHFS is not set/' \
+            -e 's/^CONFIG_TARGET_ROOTFS_TARGZ=y/# CONFIG_TARGET_ROOTFS_TARGZ is not set/' \
+            -e 's/^CONFIG_GRUB_IMAGES=y/# CONFIG_GRUB_IMAGES is not set/' \
+            -e 's/^CONFIG_ISO_IMAGES=y/# CONFIG_ISO_IMAGES is not set/' \
+            -e 's/^CONFIG_QCOW2_IMAGES=y/# CONFIG_QCOW2_IMAGES is not set/' \
+            -e 's/^CONFIG_VDI_IMAGES=y/# CONFIG_VDI_IMAGES is not set/' \
+            -e 's/^CONFIG_VMDK_IMAGES=y/# CONFIG_VMDK_IMAGES is not set/' \
+            -e 's/^CONFIG_VHDX_IMAGES=y/# CONFIG_VHDX_IMAGES is not set/' \
+            "${IB_DIR}/.config"
+          grep -E '^CONFIG_(GRUB_EFI_IMAGES|TARGET_ROOTFS_EXT4FS|TARGET_IMAGES_GZIP)=y' "${IB_DIR}/.config"
           echo "ImageBuilder: ${IB_DIR}"
           cat "${IB_DIR}/repositories"
 
