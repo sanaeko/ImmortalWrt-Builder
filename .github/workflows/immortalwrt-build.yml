@@ -174,11 +174,29 @@ jobs:
           CONFIG_PACKAGE_kmod-nft-tproxy=y
           CONFIG_PACKAGE_odhcp6c=y
           CONFIG_PACKAGE_odhcpd-ipv6only=y
+
+          # Avoid pulling rust/host (builds rustc + LLVM from source, ~1-2h):
+          # Ruby YJIT is optional and defaults to y on x86_64; Passwall's
+          # shadowsocks-rust client is optional and defaults to y on x86_64.
+          # CONFIG_RUBY_ENABLE_YJIT is not set
+          # CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client is not set
           EOF
 
           # Nginx is the LuCI web server; do not install uHTTPd.
           echo '# CONFIG_PACKAGE_uhttpd is not set' >> .config
           make defconfig 2>&1 | tee ../defconfig.log
+
+          # The two opt-outs above must survive defconfig, otherwise rust/host
+          # gets dragged in and the build time balloons by ~1.5-2 hours.
+          if grep -Eq '^CONFIG_RUBY_ENABLE_YJIT=y$' .config || \
+             grep -Eq '^CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client=y$' .config; then
+            echo "::error::Rust host dependency is still enabled (YJIT or Passwall shadowsocks-rust client)."
+            exit 1
+          fi
+          if grep -Eq '^CONFIG_PACKAGE_shadowsocks-rust-sslocal=y$' .config; then
+            echo "::error::shadowsocks-rust-sslocal is still selected; rust/host would be built."
+            exit 1
+          fi
 
           # Fail early if requested packages did not resolve from the selected feeds.
           for pkg in luci-proto-wireguard luci-app-ddns-go luci-app-vlmcsd \
