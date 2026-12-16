@@ -1,7 +1,21 @@
 #!/bin/sh
 # First-boot customization. This script is removed after successful execution.
 uci set system.@system[0].hostname='__HOSTNAME__'
+uci set system.@system[0].timezone='CST-8'
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci -q delete system.ntp.server
+uci add_list system.ntp.server='ntp.tencent.com'
+uci add_list system.ntp.server='ntp1.aliyun.com'
+uci add_list system.ntp.server='ntp.ntsc.ac.cn'
+uci add_list system.ntp.server='cn.ntp.org.cn'
 uci commit system
+uci set luci.main.lang='auto'
 uci set luci.main.mediaurlbase='/luci-static/__DEFAULT_THEME__'
 uci commit luci
+ln -sf /sbin/ip /usr/bin/ip
+apk_mirror='https://mirrors.vsean.net/openwrt'
+uci -q get system.@imm_init[0] >/dev/null || uci -q add system imm_init >/dev/null
+uci set system.@imm_init[0].apk_mirror="$apk_mirror"
+uci commit system
+sed -i.bak "s,https://downloads.immortalwrt.org,$apk_mirror,g" /etc/apk/repositories.d/distfeeds.list
 exit 0

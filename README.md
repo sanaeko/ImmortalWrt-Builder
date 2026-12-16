@@ -1,4 +1,4 @@
-﻿# ImmortalWrt Builder — Generic x86-64 / EXT4 / EFI
+# ImmortalWrt Builder — Generic x86-64 / EXT4 / EFI
 
 GitHub Actions workflow for assembling an ImmortalWrt x86-64 image from the
 official **ImageBuilder** and prebuilt packages (no source compilation).
@@ -60,7 +60,7 @@ Workflow inputs `lan_ip` and `hostname` replace the placeholders in the uploaded
 
 On current LuCI releases, the normal LuCI WireGuard integration is `luci-proto-wireguard` (with `wireguard-tools` and `kmod-wireguard`), rather than a standalone `luci-app-wireguard` application. This project therefore selects those current packages. It does not invent a package symbol named `luci-app-wireguard`.
 
-The default `luci` metapackage is removed in favor of `luci-nginx` because `luci` depends on `luci-light`, which pulls in `uhttpd`. The image manifest is checked to ensure `luci-nginx` is present and `uhttpd`/`luci-light` are absent.
+The default `luci` metapackage is removed in favor of `luci-nginx` because `luci` depends on `luci-light`, which pulls in `uhttpd`. The x86 default package `default-settings-chn` is also removed because it depends on `default-settings` → `luci` → `luci-light` → `uhttpd`; its first-boot effects (timezone, NTP, `/usr/bin/ip` symlink, APK mirror) are reproduced by `files/etc/uci-defaults/99-builder-settings`. The image manifest is checked to ensure `luci-nginx` is present and `uhttpd`/`luci-light` are absent.
 
 Third-party packages: only `luci-theme-vantage` and its zh-cn translation come from the upstream GitHub release (sha256 and key fingerprinted). All other packages, including PassWall, OpenClash, Argon and the PassWall core binaries, are taken from the ImmortalWrt official package feeds for the selected release.
 

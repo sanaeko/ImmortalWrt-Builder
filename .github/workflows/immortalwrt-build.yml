@@ -216,7 +216,10 @@ jobs:
           # feed; only Vantage is supplied from an upstream release APK.
           # -luci removes the default metapackage because it pulls luci-light
           # and uhttpd; luci-nginx provides the LuCI core with nginx only.
-          PACKAGES="-luci -uhttpd luci-nginx \
+          # default-settings-chn (an x86 default package) depends on
+          # default-settings -> luci -> luci-light -> uhttpd, so remove those
+          # as well; the CHN defaults are applied by 99-builder-settings.
+          PACKAGES="-luci -uhttpd -default-settings -default-settings-chn luci-nginx \
             luci-base luci-compat \
             luci-mod-admin-full luci-mod-network luci-mod-status luci-mod-system \
             luci-app-firewall luci-app-package-manager \
