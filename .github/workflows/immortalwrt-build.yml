@@ -336,6 +336,7 @@ jobs:
 
           cat > release/metadata/BUILD-INFO.txt <<EOF
           ImmortalWrt release: ${RELEASE_TAG}
+          Build date (UTC): $(date -u +%Y%m%d)
           Build method: official ImageBuilder (${IMAGEBUILDER_URL})
           Target: x86 / x86_64 / Generic
           Filesystem: EXT4
@@ -356,8 +357,9 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          TAG="firmware-${RELEASE_TAG}-x86_64-efi-${GITHUB_RUN_NUMBER}"
+          TAG="firmware-${RELEASE_TAG}-x86_64-efi-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          BUILD_DATE="$(date -u +%Y%m%d)"
           gh release create "$TAG" release/firmware/* release/metadata/* release/logs/* release/SHA256SUMS \
-            --title "ImmortalWrt ${RELEASE_TAG} x86-64 EXT4 EFI" \
+            --title "ImmortalWrt ${RELEASE_TAG} x86-64 EXT4 EFI (${BUILD_DATE})" \
             --notes "Automated custom build using the official ImageBuilder and prebuilt packages. See BUILD-INFO.txt, manifest, config and SHA256SUMS in assets." \
             --draft

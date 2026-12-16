@@ -70,7 +70,7 @@ The build selects `luci-nginx` and `nginx-ssl` (the latter provides the `nginx` 
 
 ## Output
 
-The workflow attaches to a draft GitHub Release tagged `firmware-<release>-x86_64-efi-<run-number>`:
+The workflow attaches to a draft GitHub Release tagged `firmware-<release>-x86_64-efi-<yyyyMMdd>-<run-number>` (date in UTC):
 - EFI combined EXT4 VMDK in a single zip: `.vmdk` descriptor plus `-flat.vmdk` extent (ESXi-ready; no `.img.gz` is published)
 - ImageBuilder `.config`
 - Repository feed list (`repositories`)
