@@ -1,4 +1,4 @@
-﻿name: ImmortalWrt x86-64 EXT4 build
+name: ImmortalWrt x86-64 EXT4 build
 
 on:
   workflow_dispatch:
