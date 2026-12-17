@@ -328,6 +328,17 @@ jobs:
             echo "::error::VMDK zip was not created"; exit 1;
           }
 
+          # x86/64 has no separate sysupgrade-tar: the official sysupgrade
+          # image IS the combined-efi.img.gz (magic eb63, full-disk write in
+          # target/linux/x86/base-files/lib/upgrade/platform.sh). Publish it
+          # alongside the VMDK zip for LuCI/CLI sysupgrade.
+          SYSUPGRADE="$(find "$OUT" -maxdepth 1 -type f -name '*ext4-combined-efi.img.gz' | head -n1)"
+          test -n "$SYSUPGRADE"
+          cp -v "$SYSUPGRADE" release/firmware/
+          test -s "release/firmware/$(basename "$SYSUPGRADE")" || {
+            echo "::error::sysupgrade image was not copied"; exit 1;
+          }
+
           cp "${IB_DIR}/.config" release/metadata/immortalwrt.config
           cp "${IB_DIR}/repositories" release/metadata/repositories
           find "$OUT" -maxdepth 1 -type f -name '*.manifest' -exec cp -v {} release/metadata/ \;
