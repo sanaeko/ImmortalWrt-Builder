@@ -1,4 +1,4 @@
-name: ImmortalWrt x86-64 EXT4 build
+﻿name: ImmortalWrt x86-64 EXT4 build
 
 on:
   workflow_dispatch:
@@ -44,7 +44,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout builder repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Validate inputs
         env:
